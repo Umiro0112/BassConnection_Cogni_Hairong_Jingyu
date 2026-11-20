@@ -198,10 +198,11 @@ def uploaded_file(filename: str):
 @app.get("/qr.png")
 def qr_code():
     public_base = PUBLIC_URL.read_text(encoding="utf-8").strip().rstrip("/") if PUBLIC_URL.exists() else ""
+    forwarded_proto = request.headers.get("X-Forwarded-Proto", "").split(",", 1)[0].strip().lower()
     if public_base.startswith("https://"):
         upload_url = public_base + url_for("upload_page")
-    elif request.is_secure:
-        upload_url = url_for("upload_page", _external=True)
+    elif request.is_secure or forwarded_proto == "https" or request.host.endswith(".colab.duke.edu"):
+        upload_url = url_for("upload_page", _external=True, _scheme="https")
     else:
         host = request.host.split(":", 1)[0]
         port = request.host.rsplit(":", 1)[1] if ":" in request.host else "8000"
