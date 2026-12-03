@@ -16,6 +16,8 @@ class TextModerationTests(unittest.TestCase):
 
     def test_english_profanity_and_threats_are_blocked(self):
         self.assertEqual(presence.find_blocked_content("f.u.c.k this"), "profanity")
+        self.assertEqual(presence.find_blocked_content("FucR"), "profanity")
+        self.assertEqual(presence.find_blocked_content("fuk"), "profanity")
         self.assertEqual(
             presence.find_blocked_content("I will kill you"),
             "threatening or harmful language",
@@ -26,6 +28,10 @@ class TextModerationTests(unittest.TestCase):
             presence.find_blocked_content("你这个傻 逼"),
             "profanity or harmful language",
         )
+
+    def test_similar_harmless_words_are_allowed(self):
+        self.assertIsNone(presence.find_blocked_content("Good luck with your project"))
+        self.assertIsNone(presence.find_blocked_content("A duck and a puck"))
 
 
 class UploadModerationTests(unittest.TestCase):

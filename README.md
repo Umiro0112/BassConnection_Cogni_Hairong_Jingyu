@@ -15,7 +15,7 @@ Local OCR moderation requires Tesseract. On macOS with Homebrew, install the Eng
 ## Prototype behavior
 
 - The server looks for the largest postcard-like quadrilateral, crops it, and corrects perspective. If it cannot confidently find four corners, it keeps the full photo.
-- Before saving a postcard, the server uses OCR to check English and Simplified Chinese text for clear profanity, threats, hate, and other harmful language. Rejected images and extracted text are not stored.
+- Before saving a postcard, the server uses two independent OCR checks (including handwriting-aware text-region detection) to check English and Simplified Chinese text for clear profanity, threats, hate, and other harmful language. Rejected images and extracted text are not stored.
 - The kiosk checks for changes every two seconds.
 - The upload form also has a server-rendered result page, so success or failure remains visible even when browser JavaScript is blocked.
 - Up to 20 postcards stay on the tree. Uploading another archives the oldest visible postcard in the mailbox.

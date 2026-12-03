@@ -30,6 +30,11 @@ ALLOWED = {"jpg", "jpeg", "png", "webp", "heic", "heif"}
 BLOCKED_TEXT_PATTERNS = {
     "profanity": [
         r"\bf[\W_]*u[\W_]*c[\W_]*k(?:ing|er|ed|s)?\b",
+        # Handwritten lowercase k is commonly recognized as R, X, or omitted.
+        # Keep these variants scoped to the complete word so harmless words such
+        # as "luck" and "duck" remain allowed.
+        r"\bf[\W_]*u[\W_]*c[\W_]*(?:r|x)(?:ing|er|ed|s)?\b",
+        r"\bf[\W_]*u[\W_]*k(?:ing|er|ed|s)?\b",
         r"\bs[\W_]*h[\W_]*i[\W_]*t(?:ty|s)?\b",
         r"\bb[\W_]*i[\W_]*t[\W_]*c[\W_]*h(?:es|y)?\b",
         r"\ba[\W_]*s[\W_]*s[\W_]*h[\W_]*o[\W_]*l[\W_]*e(?:s)?\b",
@@ -74,6 +79,8 @@ app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 db_lock = threading.Lock()
+rapid_ocr_lock = threading.Lock()
+rapid_ocr_engine = None
 
 
 def read_cards() -> list[dict]:
@@ -157,7 +164,8 @@ def extract_postcard(source: Path, destination: Path) -> tuple[bool, str]:
 
 
 def extract_postcard_text(image_path: Path) -> str:
-    """Extract likely English and Simplified Chinese text from a postcard."""
+    """Extract printed and handwritten text with two independent OCR engines."""
+    global rapid_ocr_engine
     try:
         import pytesseract
         from pytesseract import TesseractError, TesseractNotFoundError
@@ -199,6 +207,22 @@ def extract_postcard_text(image_path: Path) -> str:
                 raise RuntimeError("OCR could not read this postcard.") from exc
         except TesseractNotFoundError as exc:
             raise RuntimeError("OCR is temporarily unavailable.") from exc
+
+    # Tesseract is useful for printed text but regularly misses small handwriting.
+    # RapidOCR first locates text regions and then recognizes each region, giving
+    # the upload an independent check at the original image resolution.
+    try:
+        from rapidocr import RapidOCR
+
+        with rapid_ocr_lock:
+            if rapid_ocr_engine is None:
+                rapid_ocr_engine = RapidOCR()
+            rapid_result = rapid_ocr_engine(str(image_path))
+        rapid_texts = getattr(rapid_result, "txts", None) or []
+        texts.extend(str(text) for text in rapid_texts if text)
+    except Exception as exc:
+        # Fail closed: do not accept a postcard if the handwriting check failed.
+        raise RuntimeError("The handwriting safety check is temporarily unavailable.") from exc
     return "\n".join(texts).strip()
 
 
