@@ -7,6 +7,12 @@ if [[ ! -d .venv ]]; then
 fi
 .venv/bin/python -m pip install -r requirements.txt
 
+if ! command -v tesseract >/dev/null 2>&1; then
+  echo "Text safety checking requires Tesseract OCR."
+  echo "On macOS with Homebrew, run: brew install tesseract tesseract-lang"
+  exit 1
+fi
+
 presence_server_pid=""
 presence_tunnel_pid=""
 cleanup_presence_lab() {

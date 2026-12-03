@@ -10,6 +10,7 @@
   <main class="upload-card">
     <h1>Add your postcard</h1>
     <p>Place the whole postcard on a contrasting surface and photograph it from above.</p>
+    <p>Postcards containing profanity, threats, hate, or other harmful language cannot be uploaded.</p>
     <form id="upload-form" action="{{ url_for('upload_without_javascript') }}" method="post" enctype="multipart/form-data">
       <label class="picker">
         <span>Take or choose a photo</span>
@@ -18,7 +19,7 @@
       <img id="preview" alt="Selected postcard preview" hidden>
       <button id="submit" type="submit">Upload postcard</button>
     </form>
-    <p id="message" role="status"></p>
+    <p id="message" role="status" aria-live="polite"></p>
   </main>
   <noscript><p class="fatal">JavaScript is disabled. Upload still works; the next page will show the result.</p></noscript>
   <script src="{{ url_for('static', filename='upload.js') }}"></script>

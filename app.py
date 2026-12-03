@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import threading
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -22,6 +24,46 @@ DB = DATA / "postcards.json"
 PUBLIC_URL = DATA / "public_url.txt"
 MAX_VISIBLE = 20
 ALLOWED = {"jpg", "jpeg", "png", "webp", "heic", "heif"}
+
+# The filter intentionally focuses on clear profanity, threats, hate, and
+# self-harm language. OCR text is checked in memory and is never stored.
+BLOCKED_TEXT_PATTERNS = {
+    "profanity": [
+        r"\bf[\W_]*u[\W_]*c[\W_]*k(?:ing|er|ed|s)?\b",
+        r"\bs[\W_]*h[\W_]*i[\W_]*t(?:ty|s)?\b",
+        r"\bb[\W_]*i[\W_]*t[\W_]*c[\W_]*h(?:es|y)?\b",
+        r"\ba[\W_]*s[\W_]*s[\W_]*h[\W_]*o[\W_]*l[\W_]*e(?:s)?\b",
+        r"\bc[\W_]*u[\W_]*n[\W_]*t(?:s)?\b",
+        r"\bwhore(?:s)?\b",
+        r"\bslut(?:s|ty)?\b",
+    ],
+    "threatening or harmful language": [
+        r"\b(?:i(?:'ll| will| am going to)?\s+)?kill\s+(?:you|him|her|them|everyone)\b",
+        r"\b(?:i(?:'ll| will| am going to)?\s+)?hurt\s+(?:you|him|her|them|everyone)\b",
+        r"\b(?:shoot|stab|bomb)\s+(?:you|him|her|them|everyone|the school|the campus)\b",
+        r"\bkill\s+(?:all|every)\s+\w+\b",
+        r"\b(?:kill myself|end my life|commit suicide)\b",
+    ],
+    "hateful language": [
+        r"\b(?:all|every)\s+\w+\s+(?:are|should be)\s+(?:killed|dead|exterminated)\b",
+        r"\b(?:go back to|we do not want)\s+your\s+(?:country|people|kind)\b",
+    ],
+}
+
+BLOCKED_COMPACT_PHRASES = {
+    "操你妈",
+    "草你妈",
+    "草泥马",
+    "傻逼",
+    "煞笔",
+    "妈的",
+    "婊子",
+    "去死",
+    "杀了你",
+    "我要杀你",
+    "弄死你",
+    "自杀",
+}
 
 DATA.mkdir(exist_ok=True)
 UPLOADS.mkdir(exist_ok=True)
@@ -114,6 +156,67 @@ def extract_postcard(source: Path, destination: Path) -> tuple[bool, str]:
     return detected, detail
 
 
+def extract_postcard_text(image_path: Path) -> str:
+    """Extract likely English and Simplified Chinese text from a postcard."""
+    try:
+        import pytesseract
+        from pytesseract import TesseractError, TesseractNotFoundError
+    except ImportError as exc:
+        raise RuntimeError("OCR is not installed.") from exc
+
+    image = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+    if image is None:
+        raise RuntimeError("The processed postcard could not be checked.")
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    gray = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX)
+    threshold = cv2.adaptiveThreshold(
+        gray,
+        255,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY,
+        41,
+        13,
+    )
+    configured_languages = os.environ.get("OCR_LANGS", "eng+chi_sim")
+    texts: list[str] = []
+    for candidate in (gray, threshold):
+        try:
+            texts.append(
+                pytesseract.image_to_string(
+                    candidate,
+                    lang=configured_languages,
+                    config="--oem 3 --psm 6",
+                )
+            )
+        except TesseractError:
+            if configured_languages == "eng":
+                raise RuntimeError("OCR could not read this postcard.")
+            try:
+                texts.append(
+                    pytesseract.image_to_string(candidate, lang="eng", config="--oem 3 --psm 6")
+                )
+            except (TesseractError, TesseractNotFoundError) as exc:
+                raise RuntimeError("OCR could not read this postcard.") from exc
+        except TesseractNotFoundError as exc:
+            raise RuntimeError("OCR is temporarily unavailable.") from exc
+    return "\n".join(texts).strip()
+
+
+def find_blocked_content(text: str) -> str | None:
+    """Return a moderation category for clearly disallowed text."""
+    normalized = unicodedata.normalize("NFKC", text).lower()
+    normalized = normalized.translate(
+        str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t"})
+    )
+    for category, patterns in BLOCKED_TEXT_PATTERNS.items():
+        if any(re.search(pattern, normalized, flags=re.IGNORECASE) for pattern in patterns):
+            return category
+    compact = re.sub(r"[^\w\u3400-\u9fff]", "", normalized)
+    if any(phrase in compact for phrase in BLOCKED_COMPACT_PHRASES):
+        return "profanity or harmful language"
+    return None
+
+
 @app.get("/")
 def index():
     return render_template("kiosk.html")
@@ -132,7 +235,12 @@ def upload_without_javascript():
         response, status = response
     payload = response.get_json() or {}
     message = payload.get("detail") if payload.get("ok") else payload.get("error", "Upload failed.")
-    return render_template("upload_result.html", ok=bool(payload.get("ok")), message=message), status
+    return render_template(
+        "upload_result.html",
+        ok=bool(payload.get("ok")),
+        blocked=payload.get("code") == "content_not_allowed",
+        message=message,
+    ), status
 
 
 @app.post("/api/upload")
@@ -155,6 +263,26 @@ def upload_card():
         return jsonify(error=str(exc)), 400
     finally:
         original.unlink(missing_ok=True)
+
+    try:
+        extracted_text = extract_postcard_text(processed)
+    except RuntimeError:
+        processed.unlink(missing_ok=True)
+        return jsonify(
+            error="The text safety check is temporarily unavailable. Please try again later.",
+            code="moderation_unavailable",
+        ), 503
+
+    blocked_category = find_blocked_content(extracted_text)
+    if blocked_category:
+        processed.unlink(missing_ok=True)
+        return jsonify(
+            error=(
+                "This postcard was not uploaded because it appears to contain profanity or harmful "
+                "language. Please revise it and take a new photo."
+            ),
+            code="content_not_allowed",
+        ), 422
 
     cards = read_cards()
     visible = [card for card in cards if not card.get("archived")]

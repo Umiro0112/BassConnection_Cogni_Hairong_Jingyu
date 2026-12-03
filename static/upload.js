@@ -17,7 +17,7 @@ form.addEventListener('submit', async (event) => {
   if (!input.files[0]) return;
   submit.disabled = true;
   submit.textContent = 'Processing…';
-  message.textContent = 'Finding the postcard edges.';
+  message.textContent = 'Finding the postcard edges and checking its text.';
   const body = new FormData();
   body.append('photo', input.files[0]);
   try {

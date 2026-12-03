@@ -6,13 +6,16 @@ A minimal shared-memory prototype: photograph a handwritten postcard, upload it 
 
 1. Open a terminal in this folder.
 2. On macOS, double-click `start.command`. It creates the local Python environment and starts the server. Alternatively, install `requirements.txt` and run `python run.py`.
-4. On the kiosk computer, open `http://localhost:8000`.
+3. On the kiosk computer, open `http://localhost:8000`.
+
+Local OCR moderation requires Tesseract. On macOS with Homebrew, install the English and Chinese language data with `brew install tesseract tesseract-lang`. The Docker image installs these packages automatically.
 
 `start.command` creates a temporary HTTPS address for phone uploads, because campus Wi-Fi commonly blocks direct connections between devices. Keep its Terminal window open while using the installation. The QR code automatically uses the temporary address and stops working when the Terminal window closes. No account is required.
 
 ## Prototype behavior
 
 - The server looks for the largest postcard-like quadrilateral, crops it, and corrects perspective. If it cannot confidently find four corners, it keeps the full photo.
+- Before saving a postcard, the server uses OCR to check English and Simplified Chinese text for clear profanity, threats, hate, and other harmful language. Rejected images and extracted text are not stored.
 - The kiosk checks for changes every two seconds.
 - The upload form also has a server-rendered result page, so success or failure remains visible even when browser JavaScript is blocked.
 - Up to 20 postcards stay on the tree. Uploading another archives the oldest visible postcard in the mailbox.
